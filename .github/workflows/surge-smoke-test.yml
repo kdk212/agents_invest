@@ -1,0 +1,164 @@
+name: SURGE30 Smoke Test
+
+# 전체 학습(수 시간) 앞에 두는 짧은 검증. 최근 구간만 학습해서 30분 안에
+# "이 환경에서 KRX 데이터를 실제로 받을 수 있는가 + 파이프라인이 끝까지 도는가"를 확인한다.
+#
+# 진단을 한 번에 최대한 많이 뽑기 위해, 앞 단계가 실패해도 뒤 단계를 계속 시도한다.
+# 결과는 Actions 화면의 Summary 탭에서 바로 읽을 수 있다.
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "학습 시작일 YYYYMMDD (스모크는 최근 2년 권장)"
+        required: false
+        default: "20240102"
+      end:
+        description: "종료일 YYYYMMDD (비우면 오늘)"
+        required: false
+        default: ""
+      date_step:
+        description: "학습 표본 날짜 간격 (2=격일, 속도 우선)"
+        required: false
+        default: "2"
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -U pip
+          python -m pip install -e ".[test]"
+
+      - name: Offline pipeline self-check
+        run: python scripts/surge_selfcheck.py
+
+      # 여기서 막히면 나머지는 볼 것도 없다. 다만 원인을 확실히 남기기 위해 계속 진행한다.
+      - name: Data access preflight
+        id: preflight
+        continue-on-error: true
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: |
+          python scripts/surge_check_data_access.py | tee preflight.json
+          {
+            echo "## 데이터 접근 점검"
+            echo ""
+            echo '```json'
+            cat preflight.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Mine rules on a short window
+        id: mine
+        continue-on-error: true
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: |
+          END_ARG=""
+          if [ -n "${{ github.event.inputs.end }}" ]; then END_ARG="--end ${{ github.event.inputs.end }}"; fi
+          python scripts/surge_mine_rules.py \
+            --source krx \
+            --start "${{ github.event.inputs.start || '20240102' }}" \
+            $END_ARG \
+            --date-step "${{ github.event.inputs.date_step || '2' }}" \
+            --panel-cache data/surge_panel \
+            --verbose
+
+      - name: Walk-forward backtest on the short window
+        id: backtest
+        continue-on-error: true
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: |
+          python scripts/surge_backtest.py \
+            --source krx \
+            --panel-cache data/surge_panel \
+            --train-years 1 --test-years 1 \
+            --trades-csv data/surge_artifacts/surge_trades.csv \
+            --verbose
+
+      - name: Generate today's recommendation
+        id: recommend
+        continue-on-error: true
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: |
+          python scripts/surge_daily_recommend.py --source krx --verbose
+
+      - name: Publish results to job summary
+        if: always()
+        run: |
+          {
+            echo "## 스모크런 결과"
+            echo ""
+            echo "| 단계 | 결과 |"
+            echo "| --- | --- |"
+            echo "| 데이터 접근 점검 | ${{ steps.preflight.outcome }} |"
+            echo "| 규칙 마이닝 | ${{ steps.mine.outcome }} |"
+            echo "| 워크포워드 백테스트 | ${{ steps.backtest.outcome }} |"
+            echo "| 오늘 추천 생성 | ${{ steps.recommend.outcome }} |"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -f dashboard/surge_latest.md ]; then
+            {
+              echo "---"
+              echo ""
+              cat dashboard/surge_latest.md
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ -f data/surge_artifacts/surge_backtest.md ]; then
+            {
+              echo ""
+              echo "---"
+              echo ""
+              cat data/surge_artifacts/surge_backtest.md
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ -f data/surge_artifacts/surge_discovery_report.md ]; then
+            {
+              echo ""
+              echo "---"
+              echo ""
+              cat data/surge_artifacts/surge_discovery_report.md
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surge-smoke
+          path: |
+            preflight.json
+            data/surge_artifacts/
+            dashboard/surge_latest.json
+            dashboard/surge_latest.md
+            dashboard/surge_dashboard.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Fail if the pipeline did not reach a recommendation
+        if: steps.recommend.outcome != 'success'
+        run: |
+          echo "::error::스모크런이 추천 생성까지 도달하지 못했습니다. Summary 탭의 데이터 접근 점검 결과를 확인하세요."
+          exit 1
