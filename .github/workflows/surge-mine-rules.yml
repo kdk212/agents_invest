@@ -1,0 +1,100 @@
+name: SURGE30 Mine Rules
+
+# 사후 기술적 분석과 모델 재학습. 매일 돌릴 필요는 없다. 월 1회 + 필요할 때 수동.
+# 시장 구조가 바뀌면 리프트가 죽기 때문에, 결과 리포트의 검증 AUC를 매번 확인해야 한다.
+on:
+  schedule:
+    - cron: "0 20 1 * *"
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "학습 시작일 YYYYMMDD"
+        required: false
+        default: "20180102"
+      end:
+        description: "학습 종료일 YYYYMMDD (비우면 오늘)"
+        required: false
+        default: ""
+      holdout_start:
+        description: "검증 시작일 YYYYMMDD (비우면 마지막 1년)"
+        required: false
+        default: ""
+      date_step:
+        description: "학습 표본 날짜 간격 (1=매일, 2=격일)"
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+
+jobs:
+  mine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -U pip
+          python -m pip install -e .
+
+      - name: Restore KRX snapshot cache
+        uses: actions/cache@v4
+        with:
+          path: data/surge_cache
+          key: surge-cache-${{ github.run_id }}
+          restore-keys: |
+            surge-cache-
+
+      - name: Offline pipeline self-check
+        run: python scripts/surge_selfcheck.py
+
+      - name: Mine rules on real KRX data
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: |
+          END_ARG=""
+          if [ -n "${{ github.event.inputs.end }}" ]; then END_ARG="--end ${{ github.event.inputs.end }}"; fi
+          HOLDOUT_ARG=""
+          if [ -n "${{ github.event.inputs.holdout_start }}" ]; then
+            HOLDOUT_ARG="--holdout-start ${{ github.event.inputs.holdout_start }}"
+          fi
+          python scripts/surge_mine_rules.py \
+            --source krx \
+            --start "${{ github.event.inputs.start || '20180102' }}" \
+            $END_ARG $HOLDOUT_ARG \
+            --date-step "${{ github.event.inputs.date_step || '1' }}" \
+            --panel-cache data/surge_panel \
+            --verbose
+
+      - name: Walk-forward backtest
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: |
+          python scripts/surge_backtest.py \
+            --source krx \
+            --panel-cache data/surge_panel \
+            --trades-csv data/surge_artifacts/surge_trades.csv \
+            --verbose
+
+      - name: Upload model and reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: surge-model
+          path: |
+            data/surge_artifacts/surge_model.json
+            data/surge_artifacts/surge_discovery_report.md
+            data/surge_artifacts/surge_backtest.json
+            data/surge_artifacts/surge_backtest.md
+            data/surge_artifacts/surge_trades.csv
+          if-no-files-found: warn
+          retention-days: 180

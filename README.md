@@ -4,7 +4,26 @@ PRISM-INSIGHT 기반 수익 최적화 보완 작업 저장소입니다.
 
 ## 지금 바로 볼 문서
 
+코스피/코스닥 1개월 +30% 추천 시스템은 [SURGE30 시스템 문서](docs/SURGE30_SYSTEM_ko.md)를 봅니다.
+
 현재 AWS 접속 복구, GitHub PRISM 통합 실행, EC2 설치 순서는 [현재 다음 단계](docs/NEXT_STEPS_ko.md)를 먼저 봅니다.
+
+## SURGE30 요약
+
+코스피/코스닥 전 종목에서 **추천일 다음 거래일 시가 매수 기준 21거래일(약 1개월) 내 +30%** 후보를 매일 08:00에 선별합니다.
+
+- 기술적 분석은 **사후적으로** 산출합니다. 과거에 실제 일어난 +30% 사건 직전의 상태를 역으로 캐내 리프트 표, 규칙, 확률 모델을 만듭니다.
+- 기본적 분석(PBR/PER/ROE/배당/규모/안정성)은 **우선순위**를 정합니다. 한 달 안에 목표가 안 나와도 계속 보유할 실익이 있는 종목이 위로 옵니다.
+- 기저 확률 대비 리프트 문턱을 못 넘는 날은 **추천을 비웁니다.**
+
+```bash
+python scripts/surge_selfcheck.py                                   # 오프라인 배관 점검 (약 15초)
+python scripts/surge_mine_rules.py --source krx --verbose           # 로직 산출 + 모델 학습
+python scripts/surge_backtest.py --source krx --verbose             # 워크포워드 검증
+python scripts/surge_daily_recommend.py --source krx --telegram     # 매일 08:00 추천
+```
+
+자동 실행은 `.github/workflows/surge-daily-0800-kst.yml`(KST 08:00 평일) 또는 `scripts/install_surge_daily_timer.sh`(EC2 systemd)를 씁니다.
 
 ## 목표
 

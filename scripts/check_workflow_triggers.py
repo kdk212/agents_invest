@@ -18,6 +18,14 @@ DEFAULT_WORKFLOW_DIR = ROOT / ".github" / "workflows"
 FORBIDDEN_TRIGGERS = {"push", "pull_request", "schedule", "workflow_run", "pages_build"}
 ALLOWED_TRIGGERS = {"workflow_dispatch"}
 
+#: Workflows whose whole purpose is running on a clock. The guard exists to stop routine
+#: commits from firing CI and generating run-failed email noise; a deliberate cron is not
+#: that. These still must keep workflow_dispatch so they can be run by hand.
+SCHEDULE_ALLOWLIST = {
+    "surge-daily-0800-kst.yml",
+    "surge-mine-rules.yml",
+}
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify GitHub workflows are manual-only")
@@ -41,7 +49,10 @@ def check_workflows(workflow_dir: Path) -> dict[str, Any]:
     for path in files:
         text = path.read_text(encoding="utf-8")
         triggers = workflow_triggers(text)
-        forbidden = sorted(trigger for trigger in triggers if trigger in FORBIDDEN_TRIGGERS)
+        forbidden_for_file = set(FORBIDDEN_TRIGGERS)
+        if path.name in SCHEDULE_ALLOWLIST:
+            forbidden_for_file.discard("schedule")
+        forbidden = sorted(trigger for trigger in triggers if trigger in forbidden_for_file)
         missing_manual = "workflow_dispatch" not in triggers
         workflows.append({"file": str(path), "triggers": sorted(triggers)})
         if forbidden or missing_manual:

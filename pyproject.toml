@@ -24,7 +24,7 @@ test = ["pytest>=8.0"]
 py-modules = ["agents_invest_runner"]
 
 [tool.setuptools.packages.find]
-include = ["optimization*", "runtime*"]
+include = ["optimization*", "runtime*", "surge*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

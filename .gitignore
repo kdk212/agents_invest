@@ -12,6 +12,11 @@ __pycache__/
 .venv/
 venv/
 
+# SURGE30 캐시/산출물 (재생성 가능, 용량이 큼)
+data/surge_cache/
+data/surge_panel/
+data/surge_artifacts/*.csv
+
 # OS/editor
 .DS_Store
 Thumbs.db
